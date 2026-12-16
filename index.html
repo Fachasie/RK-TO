@@ -161,6 +161,32 @@ function drawMembers(){
   if(!free.length)box.append(el("span",all_.size?"Tidak ada lagi yang bisa ditambahkan.":"Belum ada member.","dim"));
 }
 function monday(s){const d=new Date(s+"T00:00:00");d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)}
+const openKeys=new Set();
+function fold(key,title,cls){
+  const d=el("details",null,cls),sm=el("summary",title);sm.style.cssText="cursor:pointer;padding:8px 0";
+  d.open=openKeys.has(key);d.ontoggle=()=>d.open?openKeys.add(key):openKeys.delete(key);d.append(sm);return d;
+}
+function history(week,list){
+  const box=fold(week,"Lihat riwayat");
+  const names=new Map(games.map(g=>[g.id,g.name]));
+  const evs=events.filter(e=>list.some(p=>p.event_id===e.id)).sort((a,b)=>b.date.localeCompare(a.date));
+  for(const e of evs){
+    const mine=list.filter(p=>p.event_id===e.id),t=totals(mine);
+    const day=new Date(e.date+"T00:00:00").toLocaleDateString("id-ID",{weekday:"short",day:"numeric",month:"short"});
+    const d=fold(e.id,day+" · "+names.get(e.game_id)+" · "+mine.length+" pemain · "+rp(t.money));
+    d.style.borderTop="1px solid var(--line)";
+    d.append(el("div","Daftar "+rp(e.fee)+" · pack "+rp(e.pack),"dim"));
+    for(const p of mine){
+      const due=(p.fee_paid?0:e.fee)+(p.pack_paid?0:p.packs*e.pack);
+      const r=el("div",null,"row"),who=el("div",null,"grow");r.style.margin="8px 0";
+      who.append(el("div",p.name),el("div",p.packs+" pack"+(p.method?" · "+p.method:""),"dim"));
+      const st=el("b",due?"Kurang "+rp(due):"Lunas");st.style.color=due?"var(--bad)":"var(--ok)";
+      r.append(who,st);d.append(r);
+    }
+    box.append(d);
+  }
+  return box;
+}
 function drawDash(){
   const gid=$("dgame").value,box=$("dash");box.textContent="";
   const evs=events.filter(e=>!gid||e.game_id===gid);
@@ -186,6 +212,7 @@ function drawDash(){
       el("div",t.players+" kehadiran · "+names.size+" orang ("+fresh+" baru)"),
       el("div",t.packs+" pack · "+t.unpaid+" belum lunas · piutang "+rp(t.owe)));
     if(prev){const q=totals(prev);c.append(el("div","Vs minggu lalu: uang "+diff(t.money,q.money)+", pemain "+diff(t.players,q.players),"dim"))}
+    c.append(history(k,list));
     box.append(c);
   });
 }
