@@ -255,8 +255,7 @@ function payText(){
   const rek=(pay().rekening||"").trim(),g=game();
   if(!rek||!g){warn("Rekening game ini belum diisi di Supabase (tabel payments).");return""}
   warn("");
-  const price=event_()||g,day=new Date($("date").value+"T00:00:00").toLocaleDateString("id-ID",{day:"numeric",month:"long",year:"numeric"});
-  return "Pembayaran "+g.name+" · "+day+"\nDaftar: "+rp(price.fee)+"\nPack/draft: "+rp(price.pack)+" per pack\n\nBayar ke:\n"+rek+"\n\nKirim bukti bayar ya, terima kasih!";
+  return rek;
 }
 $("wa").onclick=()=>{const t=payText();if(t)window.open("https://wa.me/?text="+encodeURIComponent(t),"_blank")};
 $("wagroup").onclick=()=>{
