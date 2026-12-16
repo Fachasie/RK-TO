@@ -55,12 +55,7 @@ nav button{flex:1;padding:6px 2px;font-size:14px}
 <p class="dim" style="margin-bottom:8px">Harga default untuk acara baru. Acara yang sudah ada tidak berubah.</p>
 <div id="games"></div>
 <form id="newgame" class="row"><input id="gname" class="grow" placeholder="Game baru" maxlength="30"><button class="gold">Tambah game</button></form>
-<div class="card" style="margin-top:10px">
-<b>Info pembayaran WA</b><p class="dim" style="margin:4px 0 8px">Disimpan di HP ini saja, tidak masuk database.</p>
-<label>Rekening / e-wallet<textarea id="rek" rows="3" style="width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px" placeholder="Nama bank, nomor, atas nama"></textarea></label>
-<label style="margin:8px 0">Link undangan grup<input id="glink" type="url" placeholder="https://chat.whatsapp.com/..."></label>
-<button id="savepay" type="button" class="gold">Simpan</button> <span id="saved" class="dim"></span>
-</div>
+<p class="dim" style="margin-top:10px">Rekening dan link grup diubah lewat Supabase, tabel payments.</p>
 </section>
 
 <nav><button data-p="pemain" class="gold">Pemain</button><button data-p="dash">Dashboard</button><button data-p="timer">Timer</button><button data-p="atur">Atur</button></nav>
@@ -73,7 +68,7 @@ const SUPABASE_KEY = "sb_publishable_McJoK5ovTj8e6gbzhbfuUw_py8bFUuI";
 const $=id=>document.getElementById(id);
 const rp=n=>"Rp"+n.toLocaleString("id-ID");
 const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
-let games=[],events=[],entries=[],busy=0;
+let games=[],events=[],entries=[],payments=[],busy=0;
 
 async function api(path,method="GET",body,prefer){
   const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:{apikey:SUPABASE_KEY,"Content-Type":"application/json",...(prefer?{Prefer:prefer}:{})},body:body?JSON.stringify(body):undefined});
@@ -85,7 +80,7 @@ async function all(path){
   for(let from=0;;from+=1000){const page=await api(path+"&limit=1000&offset="+from);out=out.concat(page);if(page.length<1000)return out}
 }
 async function load(){
-  [games,events,entries]=await Promise.all([all("games?select=*&order=name"),all("events?select=*&order=date,id"),all("entries?select=*&deleted=eq.false&order=created_at,id")]);
+  [games,events,entries,payments]=await Promise.all([all("games?select=*&order=name"),all("events?select=*&order=date,id"),all("entries?select=*&deleted=eq.false&order=created_at,id"),all("payments?select=*&order=game_id").catch(()=>[])]);
   draw();
 }
 function warn(t){$("warn").textContent=t;$("warn").hidden=!t}
@@ -255,20 +250,18 @@ $("msearch").oninput=drawMembers;
 $("game").onchange=()=>{armed="";drawPlayers()};$("date").onchange=()=>{armed="";drawPlayers()};$("dgame").onchange=drawDash;
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.className=x===b?"gold":"");for(const p of["pemain","dash","timer","atur"])$("p-"+p).hidden=p!==b.dataset.p});
 
-function pref(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
-$("rek").value=pref("meja-to-rek");$("glink").value=pref("meja-to-grup");
-$("savepay").onclick=()=>{try{localStorage.setItem("meja-to-rek",$("rek").value.trim());localStorage.setItem("meja-to-grup",$("glink").value.trim());$("saved").textContent="Tersimpan"}catch(e){$("saved").textContent="Gagal menyimpan"}};
+const pay=()=>payments.find(p=>p.game_id===$("game").value)||{};
 function payText(){
-  const rek=pref("meja-to-rek"),g=game();
-  if(!rek||!g){warn("Isi dulu rekening di tab Atur, lalu Simpan.");return""}
+  const rek=(pay().rekening||"").trim(),g=game();
+  if(!rek||!g){warn("Rekening game ini belum diisi di Supabase (tabel payments).");return""}
   warn("");
   const price=event_()||g,day=new Date($("date").value+"T00:00:00").toLocaleDateString("id-ID",{day:"numeric",month:"long",year:"numeric"});
   return "Pembayaran "+g.name+" · "+day+"\nDaftar: "+rp(price.fee)+"\nPack/draft: "+rp(price.pack)+" per pack\n\nBayar ke:\n"+rek+"\n\nKirim bukti bayar ya, terima kasih!";
 }
 $("wa").onclick=()=>{const t=payText();if(t)window.open("https://wa.me/?text="+encodeURIComponent(t),"_blank")};
 $("wagroup").onclick=()=>{
-  const t=payText(),link=pref("meja-to-grup");if(!t)return;
-  if(!link.startsWith("https://chat.whatsapp.com/")){warn("Isi dulu link undangan grup di tab Atur.");return}
+  const t=payText(),link=(pay().group_link||"").trim();if(!t)return;
+  if(!link.startsWith("https://chat.whatsapp.com/")){warn("Link grup game ini belum diisi di Supabase (tabel payments).");return}
   navigator.clipboard.writeText(t).then(()=>window.open(link,"_blank")).catch(()=>warn("Teks gagal disalin. Pakai tombol Kirim rekening ke WA."));
 };
 let dur=30,end=0,rang=0,audio;
