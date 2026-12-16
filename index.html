@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meja TO</title>
+<style>
+:root{--bg:#10141f;--card:#1b2233;--line:#2d374f;--ink:#eef1f8;--dim:#98a3bb;--gold:#e8b84a;--ok:#3fbf7f;--bad:#ef6b6b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:14px 14px 90px;max-width:560px;margin:auto}
+button,input,select{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--card);min-height:44px;padding:8px 10px;min-width:0}
+button{cursor:pointer}button:disabled{opacity:.5}
+.gold{background:var(--gold);border-color:var(--gold);color:#1a1405;font-weight:700}
+.on{background:var(--ok);border-color:var(--ok);color:#06210f;font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:8px}.grow{flex:1}
+.dim{color:var(--dim);font-size:13px}.big{font-size:26px;font-weight:800}
+.bar{height:8px;border-radius:4px;background:var(--gold);margin:4px 0}
+label{display:block;flex:1;font-size:13px;color:var(--dim)}label input{width:100%}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:5px;padding:8px;background:var(--bg);border-top:1px solid var(--line)}
+nav button{flex:1;padding:6px 2px;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="row"><select id="game" class="grow" aria-label="Game"></select><input id="date" type="date" aria-label="Tanggal acara"></div>
+<div id="warn" class="card" style="color:var(--bad)" hidden></div>
+
+<section id="p-pemain">
+<div class="card"><div class="dim">Uang terkumpul</div><div class="big" id="total">Rp0</div><div class="dim" id="sum"></div></div>
+<div class="row"><label>Daftar (Rp)<input id="efee" type="number" min="0" inputmode="numeric"></label><label>Pack / draft (Rp)<input id="epack" type="number" min="0" inputmode="numeric"></label></div>
+<form id="add" class="row"><input id="name" class="grow" placeholder="Nama (bisa banyak, pakai koma)" autocomplete="off"><button class="gold">Tambah</button></form>
+<button id="import" class="grow" style="width:100%;margin-bottom:8px" hidden>Pindahkan data lama ke acara ini</button>
+<details id="members" class="card"><summary id="mtitle">Member</summary><input id="msearch" placeholder="Cari nama" style="width:100%;margin:8px 0"><div id="mlist" style="display:flex;flex-wrap:wrap;gap:6px"></div></details>
+<div id="list"></div>
+</section>
+
+<section id="p-dash" hidden>
+<div class="row"><select id="dgame" class="grow"></select></div>
+<div id="dash"></div>
+</section>
+
+<section id="p-timer" hidden>
+<div class="card" style="text-align:center"><div id="clock" style="font-size:80px;font-weight:800">30:00</div><div id="ends" class="dim">Belum mulai</div></div>
+<div class="row"><button id="start" class="gold grow">Mulai ronde</button><button id="stop">Stop</button></div>
+<div class="row"><button id="minus" class="grow">−5 menit</button><button id="plus" class="grow">+5 menit</button></div>
+</section>
+
+<section id="p-atur" hidden>
+<p class="dim" style="margin-bottom:8px">Harga default untuk acara baru. Acara yang sudah ada tidak berubah.</p>
+<div id="games"></div>
+<form id="newgame" class="row"><input id="gname" class="grow" placeholder="Game baru" maxlength="30"><button class="gold">Tambah game</button></form>
+</section>
+
+<nav><button data-p="pemain" class="gold">Pemain</button><button data-p="dash">Dashboard</button><button data-p="timer">Timer</button><button data-p="atur">Atur</button></nav>
+
+<script>
+// ISI DUA BARIS INI (Supabase: Project Settings > API). Jangan pakai secret key.
+const SUPABASE_URL = "https://jwtuteduggqnznkgmukp.supabase.co";
+const SUPABASE_KEY = "sb_publishable_McJoK5ovTj8e6gbzhbfuUw_py8bFUuI";
+
+const $=id=>document.getElementById(id);
+const rp=n=>"Rp"+n.toLocaleString("id-ID");
+const iso=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10);
+let games=[],events=[],entries=[],busy=0;
+
+async function api(path,method="GET",body,prefer){
+  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{method,headers:{apikey:SUPABASE_KEY,"Content-Type":"application/json",...(prefer?{Prefer:prefer}:{})},body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw new Error(r.status+" "+await r.text());
+  return method==="GET"?r.json():null;
+}
+async function all(path){
+  let out=[];
+  for(let from=0;;from+=1000){const page=await api(path+"&limit=1000&offset="+from);out=out.concat(page);if(page.length<1000)return out}
+}
+async function load(){
+  [games,events,entries]=await Promise.all([all("games?select=*&order=name"),all("events?select=*&order=date,id"),all("entries?select=*&deleted=eq.false&order=created_at,id")]);
+  draw();
+}
+function warn(t){$("warn").textContent=t;$("warn").hidden=!t}
+async function act(fn){
+  busy++;
+  try{await fn();await load();warn("")}
+  catch(e){console.error(e);warn("Gagal tersimpan atau dimuat. Cek internet, lalu ulangi.")}
+  busy--;
+}
+const game=()=>games.find(g=>g.id===$("game").value);
+const event_=()=>events.find(e=>e.game_id===$("game").value&&e.date===$("date").value);
+async function ensureEvent(){
+  if(!event_()){
+    const g=game();
+    await api("events?on_conflict=game_id,date","POST",{game_id:g.id,date:$("date").value,fee:g.fee,pack:g.pack},"resolution=ignore-duplicates");
+    events=await all("events?select=*&order=date,id");
+  }
+  return event_();
+}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,cls,fn){const b=el("button",text,cls);b.type="button";b.onclick=fn;return b}
+function row(...kids){const r=el("div",null,"row");r.append(...kids);return r}
+function options(sel,list,extra){
+  const keep=sel.value;sel.textContent="";
+  for(const[v,t]of[...(extra?[["",extra]]:[]),...list.map(g=>[g.id,g.name])]){const o=el("option",t);o.value=v;sel.append(o)}
+  if([...sel.options].some(o=>o.value===keep))sel.value=keep;
+}
+const patch=(table,id,body)=>act(()=>api(table+"?id=eq."+id,"PATCH",body));
+function totals(list){
+  const t={players:list.length,money:0,owe:0,packs:0,unpaid:0};
+  const byId=new Map(events.map(e=>[e.id,e]));
+  for(const p of list){
+    const e=byId.get(p.event_id);if(!e)continue;
+    t.money+=(p.fee_paid?e.fee:0)+(p.pack_paid?p.packs*e.pack:0);
+    t.owe+=(p.fee_paid?0:e.fee)+(p.pack_paid?0:p.packs*e.pack);
+    t.packs+=p.packs;if(!p.pack_paid)t.unpaid+=p.packs;
+  }
+  return t;
+}
+let armed="";
+function drawPlayers(){
+  const g=game();if(!g)return;
+  const ev=event_(),price=ev||g;
+  if(document.activeElement!==$("efee"))$("efee").value=price.fee;
+  if(document.activeElement!==$("epack"))$("epack").value=price.pack;
+  const mine=ev?entries.filter(p=>p.event_id===ev.id):[];
+  const t=totals(mine);
+  $("total").textContent=rp(t.money);
+  $("sum").textContent=t.players+" pemain · "+t.packs+" pack · belum dibayar "+rp(t.owe);
+  const list=$("list");list.textContent="";
+  for(const p of mine){
+    const c=el("div",null,"card");
+    const nm=el("div",null,"grow");nm.append(el("b",p.name),el("div","Tagihan "+rp(price.fee+p.packs*price.pack),"dim"));
+    const del=btn(armed===p.id?"Hapus?":"✕",null,()=>{if(armed===p.id)patch("entries",p.id,{deleted:true});else{armed=p.id;drawPlayers()}});
+    const sel=el("select");for(const m of["","Cash","QRIS","Transfer"]){const o=el("option",m||"Cara bayar");o.value=m;sel.append(o)}
+    sel.value=p.method;sel.onchange=()=>patch("entries",p.id,{method:sel.value});
+    const lunas=btn(p.pack_paid&&p.packs?"Pack lunas ✓":"Pack belum lunas",p.pack_paid&&p.packs?"on grow":"grow",()=>patch("entries",p.id,{pack_paid:!p.pack_paid}));
+    lunas.disabled=!p.packs;
+    c.append(row(nm,del),
+      row(btn(p.fee_paid?"Daftar ✓":"Daftar belum",p.fee_paid?"on grow":"grow",()=>patch("entries",p.id,{fee_paid:!p.fee_paid})),
+        btn("−",null,()=>patch("entries",p.id,{packs:Math.max(0,p.packs-1),pack_paid:false})),el("b",p.packs+" pack"),
+        btn("+",null,()=>patch("entries",p.id,{packs:p.packs+1,pack_paid:false}))),
+      row(lunas,sel));
+    list.append(c);
+  }
+  if(!mine.length)list.append(el("p","Belum ada pemain di tanggal ini.","dim"));
+  drawMembers();
+}
+function drawMembers(){
+  const gid=$("game").value,ev=event_();
+  const ids=new Set(events.filter(e=>e.game_id===gid).map(e=>e.id));
+  const here=new Set(entries.filter(p=>ev&&p.event_id===ev.id).map(p=>p.name.toLowerCase()));
+  const all_=new Map();
+  for(const p of entries)if(ids.has(p.event_id))all_.set(p.name.toLowerCase(),p.name);
+  const q=$("msearch").value.trim().toLowerCase();
+  const free=[...all_].filter(([k])=>!here.has(k)&&k.includes(q)).map(x=>x[1]).sort((a,b)=>a.localeCompare(b));
+  $("mtitle").textContent="Member: "+all_.size+" · ketuk untuk daftarkan";
+  const box=$("mlist");box.textContent="";
+  for(const name of free){const b=btn("+ "+name,null,()=>{b.disabled=true;act(()=>addPlayers([{name}]))});box.append(b)}
+  if(!free.length)box.append(el("span",all_.size?"Tidak ada lagi yang bisa ditambahkan.":"Belum ada member.","dim"));
+}
+function monday(s){const d=new Date(s+"T00:00:00");d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)}
+function drawDash(){
+  const gid=$("dgame").value,box=$("dash");box.textContent="";
+  const evs=events.filter(e=>!gid||e.game_id===gid);
+  const weekOf=new Map(evs.map(e=>[e.id,monday(e.date)]));
+  const weeks=new Map();
+  for(const p of entries){const w=weekOf.get(p.event_id);if(!w)continue;if(!weeks.has(w))weeks.set(w,[]);weeks.get(w).push(p)}
+  const keys=[...weeks.keys()].sort().reverse();
+  if(!keys.length){box.append(el("p","Belum ada data.","dim"));return}
+  const top=Math.max(...keys.map(k=>totals(weeks.get(k)).money),1);
+  const seenBefore=k=>new Set(keys.filter(x=>x<k).flatMap(x=>weeks.get(x).map(p=>p.name.toLowerCase())));
+  keys.slice(0,12).forEach(k=>{
+    const list=weeks.get(k),t=totals(list),c=el("div",null,"card");
+    const prevDay=new Date(k+"T00:00:00");prevDay.setDate(prevDay.getDate()-7);
+    const prev=weeks.get(iso(prevDay));
+    const old=seenBefore(k),names=new Set(list.map(p=>p.name.toLowerCase()));
+    const fresh=[...names].filter(n=>!old.has(n)).length;
+    const diff=(a,b)=>a===b?"sama":(a>b?"▲ ":"▼ ")+Math.abs(a-b).toLocaleString("id-ID");
+    const bar=el("div",null,"bar");bar.style.width=(t.money/top*100)+"%";
+    const last=new Date(k+"T00:00:00");last.setDate(last.getDate()+6);
+    const day=d=>d.toLocaleDateString("id-ID",{day:"numeric",month:"short"});
+    c.append(el("div","Pekan "+day(new Date(k+"T00:00:00"))+" – "+day(last)+" "+last.getFullYear(),"dim"),
+      el("div",rp(t.money),"big"),bar,
+      el("div",t.players+" kehadiran · "+names.size+" orang ("+fresh+" baru)"),
+      el("div",t.packs+" pack · "+t.unpaid+" belum lunas · piutang "+rp(t.owe)));
+    if(prev){const q=totals(prev);c.append(el("div","Vs minggu lalu: uang "+diff(t.money,q.money)+", pemain "+diff(t.players,q.players),"dim"))}
+    box.append(c);
+  });
+}
+function drawGames(){
+  const box=$("games");if(box.contains(document.activeElement))return;box.textContent="";
+  for(const g of games){
+    const c=el("div",null,"card");
+    const fee=el("input"),pack=el("input");
+    for(const[i,v]of[[fee,g.fee],[pack,g.pack]]){i.type="number";i.min=0;i.value=v}
+    const a=el("label","Daftar (Rp)"),b=el("label","Pack / draft (Rp)");a.append(fee);b.append(pack);
+    c.append(el("b",g.name),row(a,b),btn("Simpan harga","gold",e=>{e.target.blur();patch("games",g.id,{fee:Math.max(0,Math.round(+fee.value)||0),pack:Math.max(0,Math.round(+pack.value)||0)})}));
+    box.append(c);
+  }
+}
+function old(){try{return JSON.parse(localStorage.getItem("meja-to")).players.map(x=>x[1])}catch(e){return[]}}
+function draw(){
+  options($("game"),games);options($("dgame"),games,"Semua game");
+  drawPlayers();drawDash();drawGames();
+  let done;try{done=localStorage.getItem("meja-to-pindah")}catch(e){}
+  $("import").hidden=!!done||!old().length;
+}
+async function addPlayers(list){
+  const ev=await ensureEvent();
+  const t=Date.now();
+  await api("entries","POST",list.map((p,i)=>({event_id:ev.id,name:p.name,fee_paid:!!p.fee,packs:p.packs||0,pack_paid:!!p.packPaid,method:p.method||"",created_at:new Date(t+i).toISOString()})));
+}
+$("add").onsubmit=e=>{e.preventDefault();const names=$("name").value.split(",").map(n=>n.trim().slice(0,30)).filter(Boolean);if(!names.length||!game())return;
+  act(async()=>{await addPlayers(names.map(name=>({name})));$("name").value=""})};
+$("import").onclick=()=>{$("import").disabled=true;act(async()=>{await addPlayers(old());localStorage.setItem("meja-to-pindah","1")}).then(()=>$("import").disabled=false)};
+for(const[id,key]of[["efee","fee"],["epack","pack"]])$(id).onchange=()=>{const v=Math.max(0,Math.round(+$(id).value)||0);act(async()=>{const ev=await ensureEvent();await api("events?id=eq."+ev.id,"PATCH",{[key]:v})})};
+$("newgame").onsubmit=e=>{e.preventDefault();const name=$("gname").value.trim();if(!name)return;act(async()=>{await api("games","POST",{name,fee:0,pack:0});$("gname").value=""})};
+$("msearch").oninput=drawMembers;
+$("game").onchange=()=>{armed="";drawPlayers()};$("date").onchange=()=>{armed="";drawPlayers()};$("dgame").onchange=drawDash;
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.className=x===b?"gold":"");for(const p of["pemain","dash","timer","atur"])$("p-"+p).hidden=p!==b.dataset.p});
+
+let dur=30,end=0,rang=0,audio;
+function tick(){
+  const left=end?Math.max(0,Math.ceil((end-Date.now())/1000)):dur*60;
+  $("clock").textContent=end&&!left?"TIME!":String(Math.floor(left/60)).padStart(2,"0")+":"+String(left%60).padStart(2,"0");
+  $("ends").textContent=!end?"Belum mulai":left?"Panggil time jam "+new Date(end).toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"}):"Waktu habis";
+  if(end&&!left&&rang!==end){rang=end;try{for(let i=0;i<4;i++){const o=audio.createOscillator();o.connect(audio.destination);o.start(audio.currentTime+i*.5);o.stop(audio.currentTime+i*.5+.3)}}catch(e){}}
+}
+$("start").onclick=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}if(end>Date.now())return;end=Date.now()+dur*60000;tick()};
+$("stop").onclick=()=>{end=0;tick()};
+const shift=m=>{const d=Math.max(5,dur+m);if(end)end+=(d-dur)*60000;dur=d;tick()};
+$("minus").onclick=()=>shift(-5);$("plus").onclick=()=>shift(5);
+setInterval(tick,500);tick();
+
+$("date").value=iso(new Date());
+if(SUPABASE_URL.startsWith("ISI_"))warn("Database belum disambungkan. Isi SUPABASE_URL dan SUPABASE_KEY di index.html.");
+else{act(async()=>{});setInterval(()=>{if(!busy&&!document.hidden&&!["INPUT","SELECT"].includes(document.activeElement.tagName))act(async()=>{})},15000)}
+</script>
+</body>
+</html>
