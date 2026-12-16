@@ -36,6 +36,7 @@ nav button{flex:1;padding:6px 2px;font-size:14px}
 <form id="add" class="row"><input id="name" class="grow" placeholder="Nama (bisa banyak, pakai koma)" autocomplete="off"><button class="gold">Tambah</button></form>
 <button id="import" class="grow" style="width:100%;margin-bottom:8px" hidden>Pindahkan data lama ke acara ini</button>
 <details id="members" class="card"><summary id="mtitle">Member</summary><input id="msearch" placeholder="Cari nama" style="width:100%;margin:8px 0"><div id="mlist" style="display:flex;flex-wrap:wrap;gap:6px"></div></details>
+<div class="row"><button id="wa" type="button" class="grow">Kirim rekening ke WA</button><button id="wagroup" type="button" class="grow">Salin &amp; buka grup</button></div>
 <div id="list"></div>
 </section>
 
@@ -54,6 +55,12 @@ nav button{flex:1;padding:6px 2px;font-size:14px}
 <p class="dim" style="margin-bottom:8px">Harga default untuk acara baru. Acara yang sudah ada tidak berubah.</p>
 <div id="games"></div>
 <form id="newgame" class="row"><input id="gname" class="grow" placeholder="Game baru" maxlength="30"><button class="gold">Tambah game</button></form>
+<div class="card" style="margin-top:10px">
+<b>Info pembayaran WA</b><p class="dim" style="margin:4px 0 8px">Disimpan di HP ini saja, tidak masuk database.</p>
+<label>Rekening / e-wallet<textarea id="rek" rows="3" style="width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px" placeholder="Nama bank, nomor, atas nama"></textarea></label>
+<label style="margin:8px 0">Link undangan grup<input id="glink" type="url" placeholder="https://chat.whatsapp.com/..."></label>
+<button id="savepay" type="button" class="gold">Simpan</button> <span id="saved" class="dim"></span>
+</div>
 </section>
 
 <nav><button data-p="pemain" class="gold">Pemain</button><button data-p="dash">Dashboard</button><button data-p="timer">Timer</button><button data-p="atur">Atur</button></nav>
@@ -248,6 +255,22 @@ $("msearch").oninput=drawMembers;
 $("game").onchange=()=>{armed="";drawPlayers()};$("date").onchange=()=>{armed="";drawPlayers()};$("dgame").onchange=drawDash;
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{document.querySelectorAll("nav button").forEach(x=>x.className=x===b?"gold":"");for(const p of["pemain","dash","timer","atur"])$("p-"+p).hidden=p!==b.dataset.p});
 
+function pref(k){try{return localStorage.getItem(k)||""}catch(e){return""}}
+$("rek").value=pref("meja-to-rek");$("glink").value=pref("meja-to-grup");
+$("savepay").onclick=()=>{try{localStorage.setItem("meja-to-rek",$("rek").value.trim());localStorage.setItem("meja-to-grup",$("glink").value.trim());$("saved").textContent="Tersimpan"}catch(e){$("saved").textContent="Gagal menyimpan"}};
+function payText(){
+  const rek=pref("meja-to-rek"),g=game();
+  if(!rek||!g){warn("Isi dulu rekening di tab Atur, lalu Simpan.");return""}
+  warn("");
+  const price=event_()||g,day=new Date($("date").value+"T00:00:00").toLocaleDateString("id-ID",{day:"numeric",month:"long",year:"numeric"});
+  return "Pembayaran "+g.name+" · "+day+"\nDaftar: "+rp(price.fee)+"\nPack/draft: "+rp(price.pack)+" per pack\n\nBayar ke:\n"+rek+"\n\nKirim bukti bayar ya, terima kasih!";
+}
+$("wa").onclick=()=>{const t=payText();if(t)window.open("https://wa.me/?text="+encodeURIComponent(t),"_blank")};
+$("wagroup").onclick=()=>{
+  const t=payText(),link=pref("meja-to-grup");if(!t)return;
+  if(!link.startsWith("https://chat.whatsapp.com/")){warn("Isi dulu link undangan grup di tab Atur.");return}
+  navigator.clipboard.writeText(t).then(()=>window.open(link,"_blank")).catch(()=>warn("Teks gagal disalin. Pakai tombol Kirim rekening ke WA."));
+};
 let dur=30,end=0,rang=0,audio;
 function tick(){
   const left=end?Math.max(0,Math.ceil((end-Date.now())/1000)):dur*60;
